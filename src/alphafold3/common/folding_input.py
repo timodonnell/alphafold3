@@ -950,6 +950,11 @@ class Input:
       present in the default CCD and thus define arbitrary new ligands. This is
       more expressive than SMILES since it allows to name all atoms within the
       ligand which in turn makes it possible to define bonds using those atoms.
+    residue_indices: Optional per-chain explicit residue indices to use for
+      positional encodings. Keys are chain IDs, values are lists of integers
+      with one entry per standard residue in the chain. For tokens expanded
+      from a single residue (e.g. non-standard polymer expansions), the same
+      provided index is applied to all corresponding tokens.
   """
 
   name: str
@@ -957,6 +962,7 @@ class Input:
   rng_seeds: Sequence[int]
   bonded_atom_pairs: Sequence[tuple[BondAtomId, BondAtomId]] | None = None
   user_ccd: str | None = None
+  residue_indices: Mapping[str, Sequence[int]] | None = None
 
   def __post_init__(self):
     if not self.rng_seeds:
@@ -1117,6 +1123,7 @@ class Input:
             'bondedAtomPairs',
             'userCCD',
             'userCCDPath',
+            'residueIndices',
         },
     )
 
@@ -1242,12 +1249,26 @@ class Input:
     elif user_ccd_path:
       user_ccd = _read_file(pathlib.Path(user_ccd_path), json_path)
 
+    residue_indices = raw_json.get('residueIndices')
+    # Basic validation of the optional custom index fields if provided.
+    if residue_indices is not None:
+      if not isinstance(residue_indices, dict) or not all(
+          isinstance(k, str) and isinstance(v, list) and all(
+              isinstance(x, int) for x in v
+          )
+          for k, v in residue_indices.items()
+      ):
+        raise ValueError(
+            'residueIndices must be a mapping of chain_id (str) to list[int].'
+        )
+
     return cls(
         name=raw_json['name'],
         chains=chains,
         rng_seeds=[int(seed) for seed in raw_json['modelSeeds']],
         bonded_atom_pairs=bonded_atom_pairs,
         user_ccd=user_ccd,
+        residue_indices=residue_indices,
     )
 
   @classmethod
@@ -1455,6 +1476,7 @@ class Input:
             'modelSeeds': self.rng_seeds,
             'bondedAtomPairs': self.bonded_atom_pairs,
             'userCCD': self.user_ccd,
+            'residueIndices': self.residue_indices,
         },
         indent=2,
     )

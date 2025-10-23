@@ -244,6 +244,34 @@ class WholePdbPipeline:
             logging_name=logging_name,
         )
     )
+
+    # Optional: override residue indices for positional encodings.
+    # Apply per-chain explicit indices if provided via the fold input JSON.
+    # Per-chain explicit indices for standard residues.
+    # Map from standard per-residue order to provided indices, then broadcast
+    # to tokens. Non-standard expansions (multiple tokens per residue) will
+    # share the same provided residue index.
+    if fold_input.residue_indices:
+      # Build per-chain order of standard residues before expansion.
+      # The tokenizer returns `standard_token_idxs` that maps each token to
+      # its standard residue index. We can use this to assign indices.
+      for chain_id, indices in fold_input.residue_indices.items():
+        chain_mask = all_tokens.chain_id == chain_id
+        if not np.any(chain_mask):
+          continue
+        # Determine max standard index used by tokens in this chain.
+        std_idx_chain = standard_token_idxs[chain_mask]
+        max_std = int(std_idx_chain.max()) if std_idx_chain.size else -1
+        # Provided list must have at least max_std+1 entries.
+        if max_std >= 0 and len(indices) <= max_std:
+          raise ValueError(
+              f'Provided residueIndices for chain {chain_id} has length '
+              f'{len(indices)} but requires at least {max_std + 1}.'
+          )
+        # Assign per token using its standard token index.
+        if std_idx_chain.size:
+          new_res_ids = np.array([int(indices[i]) for i in std_idx_chain], dtype=int)
+          all_tokens.res_id[chain_mask] = new_res_ids.astype(all_tokens.res_id.dtype)
     total_tokens = len(all_tokens.atom_name)
     if (
         self._config.max_total_residues
